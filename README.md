@@ -8,23 +8,15 @@ Open **Settings → Provider usage** for the full breakdown. The session header 
 
 ## Install
 
-Requires OpenCode Desktop v2 and [Bun](https://bun.sh/).
+With the [OpenCode V2 CLI](https://opencode.ai/docs/#cli), run:
 
 ```sh
-git clone https://github.com/koskokos2/opencode-provider-usage.git
-cd opencode-provider-usage
-bun install
+opencode plugin add github:koskokos2/opencode-provider-usage
 ```
 
-Add the absolute path to the cloned folder to the `plugins` array in `~/.config/opencode/opencode.jsonc`, keeping any existing entries:
+OpenCode installs the plugin from GitHub and adds it to your global config. The desktop bundle is included, so there's no build step. Open **Settings → Provider usage** in OpenCode Desktop.
 
-```jsonc
-{
-  "plugins": ["/path/to/opencode-provider-usage"]
-}
-```
-
-Then open **Settings → Provider usage**. The desktop bundle is included, so there's no build step.
+If you're switching from a local checkout, remove its path from `plugins` in `~/.config/opencode/opencode.json(c)` before running the command.
 
 ## How it works
 
@@ -49,7 +41,10 @@ Auto-refresh defaults to **every 5 minutes** while the settings page or session 
 
 ## Development
 
+For a local checkout, add its absolute path to `plugins` in your global `opencode.json(c)` and use [Bun](https://bun.sh/) to install dependencies and build:
+
 ```sh
+bun install
 bun run typecheck
 bun run build
 ```
