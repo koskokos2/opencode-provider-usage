@@ -163,7 +163,12 @@ async function openaiFromCodex(
 class KeychainError extends Error {}
 
 const KEYCHAIN_SUPPORTED = process.platform === "darwin"
-const KEYCHAIN_SETTING = "claudeKeychain"
+const SETTINGS_KEY = "settings"
+const LEGACY_KEYCHAIN_KEY = "claudeKeychain"
+const REFRESH_MINUTES = [0, 1, 5, 15, 30, 60]
+
+type Settings = { claudeKeychain: boolean; refreshMinutes: number; showHeader: boolean }
+const DEFAULT_SETTINGS: Settings = { claudeKeychain: false, refreshMinutes: 5, showHeader: true }
 const now = () => new Date().toISOString()
 
 // Read-only: the token is never refreshed here, because Claude's refresh tokens are single-use and refreshing
@@ -280,10 +285,24 @@ export default Plugin.define({
       }
     }
 
-    const keychainEnabled = async () => (await ctx.storage.get(KEYCHAIN_SETTING).catch(() => undefined)) === true
+    const readSettings = async (): Promise<Settings> => {
+      const stored = record(await ctx.storage.get(SETTINGS_KEY).catch(() => undefined)) ?? {}
+      const legacy = await ctx.storage.get(LEGACY_KEYCHAIN_KEY).catch(() => undefined)
+      const refresh = num(stored.refreshMinutes)
+      return {
+        claudeKeychain:
+          typeof stored.claudeKeychain === "boolean"
+            ? stored.claudeKeychain
+            : legacy === true || DEFAULT_SETTINGS.claudeKeychain,
+        refreshMinutes:
+          refresh !== undefined && REFRESH_MINUTES.includes(refresh) ? refresh : DEFAULT_SETTINGS.refreshMinutes,
+        showHeader: typeof stored.showHeader === "boolean" ? stored.showHeader : DEFAULT_SETTINGS.showHeader,
+      }
+    }
 
     const load = async (signal: AbortSignal): Promise<UsageOutput> => {
-      const [known, keychain] = await Promise.all([names(), keychainEnabled()])
+      const [known, settings] = await Promise.all([names(), readSettings()])
+      const keychain = settings.claudeKeychain
       const results = await Promise.all([
         openai(signal, known.get("openai") ?? "OpenAI"),
         ...Object.entries(ADAPTERS).map(async ([integrationID, adapter]): Promise<ProviderResult | undefined> => {
@@ -323,7 +342,7 @@ export default Plugin.define({
       ])
       return {
         providers: results.filter((result): result is ProviderResult => result !== undefined),
-        settings: { claudeKeychain: KEYCHAIN_SUPPORTED ? keychain : null },
+        settings: { ...settings, claudeKeychain: KEYCHAIN_SUPPORTED ? keychain : null },
       }
     }
 
@@ -336,9 +355,31 @@ export default Plugin.define({
         return value
       },
       configure: async (input) => {
-        const { claudeKeychain } = input as { claudeKeychain?: boolean }
-        if (typeof claudeKeychain === "boolean") await ctx.storage.set(KEYCHAIN_SETTING, claudeKeychain)
-        cache = undefined
+        const patch = (input ?? {}) as Partial<Settings>
+        const current = await readSettings()
+        const next: Settings = {
+          claudeKeychain: typeof patch.claudeKeychain === "boolean" ? patch.claudeKeychain : current.claudeKeychain,
+          refreshMinutes:
+            typeof patch.refreshMinutes === "number" && REFRESH_MINUTES.includes(patch.refreshMinutes)
+              ? patch.refreshMinutes
+              : current.refreshMinutes,
+          showHeader: typeof patch.showHeader === "boolean" ? patch.showHeader : current.showHeader,
+        }
+        await ctx.storage.set(SETTINGS_KEY, next)
+        await ctx.storage.remove(LEGACY_KEYCHAIN_KEY).catch(() => undefined)
+        if (next.claudeKeychain !== current.claudeKeychain) cache = undefined
+        else if (cache)
+          cache = {
+            ...cache,
+            value: {
+              ...cache.value,
+              settings: {
+                ...cache.value.settings,
+                ...next,
+                claudeKeychain: KEYCHAIN_SUPPORTED ? next.claudeKeychain : null,
+              },
+            },
+          }
         return {}
       },
     })

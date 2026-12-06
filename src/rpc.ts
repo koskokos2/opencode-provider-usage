@@ -18,8 +18,15 @@ export type ProviderResult = {
   fetchedAt: string
 }
 
-/** `claudeKeychain` is null where the Keychain lookup isn't supported. */
-export type UsageOutput = { providers: ProviderResult[]; settings: { claudeKeychain: boolean | null } }
+export type UsageSettings = {
+  /** Null where the Keychain lookup isn't supported. */
+  claudeKeychain: boolean | null
+  /** 0 turns auto-refresh off. */
+  refreshMinutes: number
+  showHeader: boolean
+}
+
+export type UsageOutput = { providers: ProviderResult[]; settings: UsageSettings }
 
 export const ProviderUsage = Rpc.define({
   id: "provider-usage",
@@ -65,8 +72,12 @@ export const ProviderUsage = Rpc.define({
           },
           settings: {
             type: "object",
-            properties: { claudeKeychain: { type: ["boolean", "null"] } },
-            required: ["claudeKeychain"],
+            properties: {
+              claudeKeychain: { type: ["boolean", "null"] },
+              refreshMinutes: { type: "number" },
+              showHeader: { type: "boolean" },
+            },
+            required: ["claudeKeychain", "refreshMinutes", "showHeader"],
             additionalProperties: false,
           },
         },
@@ -77,7 +88,11 @@ export const ProviderUsage = Rpc.define({
     configure: {
       input: {
         type: "object",
-        properties: { claudeKeychain: { type: "boolean" } },
+        properties: {
+          claudeKeychain: { type: "boolean" },
+          refreshMinutes: { type: "number", enum: [0, 1, 5, 15, 30, 60] },
+          showHeader: { type: "boolean" },
+        },
         additionalProperties: false,
       },
       output: { type: "object", additionalProperties: false },

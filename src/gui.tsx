@@ -1,9 +1,12 @@
-import { createSignal, For, Match, onMount, Show, Switch, type JSX } from "solid-js"
-import { Plugin, SettingsPage, Style } from "@opencode/plugin/gui"
+import { createEffect, createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js"
+import { Plugin, SettingsPage, Slot, Style } from "@opencode/plugin/gui"
 import css from "./gui.css?inline"
-import { ProviderUsage, type ProviderResult, type UsageOutput, type UsageWindow } from "./rpc"
+import { ProviderUsage, type ProviderResult, type UsageOutput, type UsageSettings, type UsageWindow } from "./rpc"
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000
+const TICK_MS = 15_000
+const INTERVALS = ["0", "1", "5", "15", "30", "60"] as const
+type Interval = (typeof INTERVALS)[number]
 
 export default Plugin.define({
   i18n: {
@@ -17,7 +20,27 @@ export default Plugin.define({
       error: "Couldn't load",
       resets: "Resets {{time}}",
       used: "{{percent}}% used",
-      updated: "Updated {{time}}",
+      "updated.auto": "Updated {{time}} · refreshes every {{interval}}",
+      "updated.manual": "Updated {{time}} · auto-refresh off",
+      "autoRefresh.section": "Options",
+      autoRefresh: "Auto-refresh",
+      "autoRefresh.description":
+        "How often usage is fetched while this page or the session header indicator is on screen.",
+      "autoRefresh.off": "Off",
+      "autoRefresh.1": "Every minute",
+      "autoRefresh.5": "Every 5 minutes",
+      "autoRefresh.15": "Every 15 minutes",
+      "autoRefresh.30": "Every 30 minutes",
+      "autoRefresh.60": "Every hour",
+      "interval.1": "minute",
+      "interval.5": "5 minutes",
+      "interval.15": "15 minutes",
+      "interval.30": "30 minutes",
+      "interval.60": "hour",
+      headerShow: "Show in session header",
+      "headerShow.description": "A small ring beside the session title shows the highest usage; hover it for details.",
+      "header.label": "Provider usage: {{percent}}% highest",
+      "header.open": "Click to open Provider usage",
       noReset: "No reset time reported",
       noWindows: "No limits reported",
       keychain: "Read Claude Code's login from the Keychain",
@@ -29,6 +52,69 @@ export default Plugin.define({
     const ui = ctx.ui
     ctx.add(Style, css)
 
+    const [data, setData] = createSignal<UsageOutput>()
+    const [loading, setLoading] = createSignal(false)
+    const [failed, setFailed] = createSignal<string>()
+    let fetchedAt = 0
+
+    const load = async (force: boolean) => {
+      if (loading()) return
+      setLoading(true)
+      try {
+        const result = (await ctx.client.rpc(ProviderUsage).get(force ? { force: true } : {})) as UsageOutput
+        setData(result)
+        setFailed(undefined)
+        fetchedAt = Date.now()
+      } catch (error) {
+        setFailed(error instanceof Error && error.message ? error.message : String(error))
+      } finally {
+        setLoading(false)
+      }
+    }
+
+    const settings = () => data()?.settings
+    const interval = (): Interval => {
+      const value = String(settings()?.refreshMinutes ?? 5)
+      return (INTERVALS as readonly string[]).includes(value) ? (value as Interval) : "5"
+    }
+    const showHeader = () => settings()?.showHeader ?? true
+
+    // Settings live in the server part's storage, so they persist across window reloads and app restarts.
+    const configure = async (patch: Partial<Omit<UsageSettings, "claudeKeychain"> & { claudeKeychain: boolean }>) => {
+      setData((current) => current && { ...current, settings: { ...current.settings, ...patch } })
+      try {
+        await ctx.client.rpc(ProviderUsage).configure(patch)
+      } catch (error) {
+        setFailed(error instanceof Error && error.message ? error.message : String(error))
+        return false
+      }
+      return true
+    }
+
+    // One poller per window, running while the settings page or an on-screen header indicator needs data.
+    let consumers = 0
+    let timer: ReturnType<typeof setInterval> | undefined
+    const due = () => {
+      const minutes = Number(interval())
+      return fetchedAt === 0 || (minutes > 0 && Date.now() - fetchedAt >= minutes * 60_000)
+    }
+    const tick = () => {
+      if (due()) void load(fetchedAt !== 0)
+    }
+    const acquire = () => {
+      consumers += 1
+      if (consumers === 1) {
+        tick()
+        timer = setInterval(tick, TICK_MS)
+      }
+    }
+    const release = () => {
+      consumers -= 1
+      if (consumers === 0 && timer) {
+        clearInterval(timer)
+        timer = undefined
+      }
+    }
     const timeFormat = () => new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" })
 
     const resetLabel = (iso: string) => {
@@ -47,6 +133,20 @@ export default Plugin.define({
 
     const sectionTitle = (provider: ProviderResult) =>
       provider.plan ? `${provider.name} (${provider.plan})` : provider.name
+
+    const providers = () => data()?.providers ?? []
+    const updated = () => {
+      const times = providers().map((provider) => Date.parse(provider.fetchedAt))
+      const latest = times.length ? Math.max(...times) : NaN
+      return Number.isNaN(latest) ? undefined : timeFormat().format(new Date(latest))
+    }
+    const updatedText = () => {
+      const time = updated()
+      if (!time) return undefined
+      return interval() === "0"
+        ? ctx.t("updated.manual", { time })
+        : ctx.t("updated.auto", { time, interval: ctx.t(`interval.${interval()}`) })
+    }
 
     function WindowRow(props: { window: UsageWindow }): JSX.Element {
       const percent = () => Math.round(props.window.usedPercent)
@@ -79,47 +179,17 @@ export default Plugin.define({
     }
 
     function Page(): JSX.Element {
-      const [data, setData] = createSignal<UsageOutput>()
-      const [loading, setLoading] = createSignal(false)
-      const [failed, setFailed] = createSignal<string>()
+      onMount(acquire)
+      onCleanup(release)
 
-      const load = async (force: boolean) => {
-        setLoading(true)
-        try {
-          const result = (await ctx.client.rpc(ProviderUsage).get(force ? { force: true } : {})) as UsageOutput
-          setData(result)
-          setFailed(undefined)
-        } catch (error) {
-          setFailed(error instanceof Error && error.message ? error.message : String(error))
-        } finally {
-          setLoading(false)
-        }
-      }
-
-      onMount(() => void load(false))
-
-      const keychain = () => data()?.settings.claudeKeychain ?? null
+      const keychain = () => settings()?.claudeKeychain ?? null
       const setKeychain = async (checked: boolean) => {
-        try {
-          await ctx.client.rpc(ProviderUsage).configure({ claudeKeychain: checked })
-        } catch (error) {
-          setFailed(error instanceof Error && error.message ? error.message : String(error))
-          return
-        }
-        await load(true)
+        if (await configure({ claudeKeychain: checked })) await load(true)
       }
 
-      const providers = () => data()?.providers ?? []
-      const updated = () => {
-        const times = providers().map((provider) => Date.parse(provider.fetchedAt))
-        const latest = times.length ? Math.max(...times) : NaN
-        return Number.isNaN(latest) ? undefined : timeFormat().format(new Date(latest))
-      }
       const footer = (index: number) => {
-        const time = updated()
-        return index === providers().length - 1 && time ? (
-          <div class="pu-footer">{ctx.t("updated", { time })}</div>
-        ) : undefined
+        const text = updatedText()
+        return index === providers().length - 1 && text ? <div class="pu-footer">{text}</div> : undefined
       }
 
       return (
@@ -188,9 +258,129 @@ export default Plugin.define({
               </For>
             </Match>
           </Switch>
+          <ui.SettingsSection title={ctx.t("autoRefresh.section")}>
+            <ui.SettingsRow
+              id="auto-refresh"
+              title={ctx.t("autoRefresh")}
+              description={ctx.t("autoRefresh.description")}
+            >
+              <ui.Select
+                label={ctx.t("autoRefresh")}
+                options={INTERVALS.map((value) => ({
+                  value,
+                  label: ctx.t(value === "0" ? "autoRefresh.off" : `autoRefresh.${value}`),
+                }))}
+                value={interval()}
+                disabled={!settings()}
+                onChange={(value) => void configure({ refreshMinutes: Number(value) })}
+              />
+            </ui.SettingsRow>
+            <ui.SettingsRow
+              id="header-indicator"
+              title={ctx.t("headerShow")}
+              description={ctx.t("headerShow.description")}
+            >
+              <ui.Switch
+                label={ctx.t("headerShow")}
+                hideLabel
+                checked={showHeader()}
+                disabled={!settings()}
+                onChange={(show) => void configure({ showHeader: show })}
+              />
+            </ui.SettingsRow>
+          </ui.SettingsSection>
         </ui.SettingsLayout>
       )
     }
+
+    const RING = 2 * Math.PI * 6
+
+    function HeaderTooltip(): JSX.Element {
+      return (
+        <div class="pu-tip">
+          <For each={providers()}>
+            {(provider) => (
+              <div class="pu-tip-provider">
+                <div class="pu-tip-title">{sectionTitle(provider)}</div>
+                <Show
+                  when={provider.status === "ok" && provider.windows.length > 0}
+                  fallback={
+                    <div class="pu-tip-muted">
+                      {provider.status === "ok"
+                        ? ctx.t("noWindows")
+                        : ctx.t(provider.status === "error" ? "error" : "unavailable")}
+                    </div>
+                  }
+                >
+                  <For each={provider.windows}>
+                    {(window) => (
+                      <div class="pu-tip-row">
+                        <span>{window.label}</span>
+                        <span class="pu-tip-value" data-level={level(window.usedPercent)}>
+                          {Math.round(window.usedPercent)}%
+                        </span>
+                        <span class="pu-tip-muted">
+                          {window.resetsAt ? ctx.t("resets", { time: resetLabel(window.resetsAt) }) : ""}
+                        </span>
+                      </div>
+                    )}
+                  </For>
+                </Show>
+              </div>
+            )}
+          </For>
+          <div class="pu-tip-muted pu-tip-footer">{updatedText()}</div>
+          <div class="pu-tip-muted">{ctx.t("header.open")}</div>
+        </div>
+      )
+    }
+
+    function HeaderIndicator(props: { active: boolean }): JSX.Element {
+      createEffect(() => {
+        if (!props.active || !showHeader()) return
+        acquire()
+        onCleanup(release)
+      })
+
+      const highest = () => {
+        const values = providers().flatMap((provider) =>
+          provider.status === "ok" ? provider.windows.map((window) => window.usedPercent) : [],
+        )
+        return values.length ? Math.max(...values) : undefined
+      }
+
+      return (
+        <Show when={showHeader() && highest() !== undefined}>
+          <ui.Tooltip value={<HeaderTooltip />} placement="bottom">
+            <button
+              type="button"
+              class="pu-indicator"
+              aria-label={ctx.t("header.label", { percent: Math.round(highest() ?? 0) })}
+              onClick={() => ctx.layout.settings("provider-usage")}
+            >
+              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                <circle class="pu-ring-track" cx="8" cy="8" r="6" />
+                <circle
+                  class="pu-ring-fill"
+                  data-level={level(highest() ?? 0)}
+                  cx="8"
+                  cy="8"
+                  r="6"
+                  stroke-dasharray={`${(RING * (highest() ?? 0)) / 100} ${RING}`}
+                  transform="rotate(-90 8 8)"
+                />
+              </svg>
+            </button>
+          </ui.Tooltip>
+        </Show>
+      )
+    }
+
+    ctx.add(Slot, {
+      at: "session.header",
+      order: 10,
+      render: (input) => <HeaderIndicator active={input.active} />,
+    })
 
     ctx.add(SettingsPage, {
       id: "provider-usage",
@@ -201,10 +391,24 @@ export default Plugin.define({
       get entries() {
         return [
           { id: "provider-usage", title: ctx.t("title"), keywords: ctx.t("keywords") },
+          {
+            id: "auto-refresh",
+            title: ctx.t("autoRefresh"),
+            keywords: "auto refresh interval minutes update usage",
+          },
+          {
+            id: "header-indicator",
+            title: ctx.t("headerShow"),
+            keywords: "header ring indicator icon hover usage",
+          },
           { id: "claude-keychain", title: ctx.t("keychain"), keywords: "claude keychain login usage limits" },
         ]
       },
       render: () => <Page />,
     })
+
+    return () => {
+      if (timer) clearInterval(timer)
+    }
   },
 })

@@ -47,6 +47,98 @@
   font-size: 12px;
 }
 
+.pu-indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.pu-indicator:hover,
+.pu-indicator:focus-visible {
+  background: var(--v2-overlay-simple-overlay-hover, color-mix(in srgb, currentColor 8%, transparent));
+}
+
+.pu-ring-track,
+.pu-ring-fill {
+  fill: none;
+  stroke-width: 2;
+}
+
+.pu-ring-track {
+  stroke: var(--v2-border-border-strong, color-mix(in srgb, currentColor 25%, transparent));
+}
+
+.pu-ring-fill {
+  stroke: var(--v2-state-fg-info, #3b82f6);
+  stroke-linecap: round;
+}
+
+.pu-ring-fill[data-level="warning"] {
+  stroke: var(--v2-state-fg-warning, #f5a524);
+}
+
+.pu-ring-fill[data-level="danger"] {
+  stroke: var(--v2-state-fg-danger, #e5484d);
+}
+
+.pu-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 220px;
+  text-align: left;
+}
+
+.pu-tip-provider {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pu-tip-title {
+  font-weight: 600;
+}
+
+.pu-tip-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 12px;
+}
+
+.pu-tip-row .pu-tip-muted {
+  grid-column: 1 / -1;
+  font-size: 11px;
+}
+
+.pu-tip-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.pu-tip-value[data-level="warning"] {
+  color: var(--v2-state-fg-warning, #f5a524);
+}
+
+.pu-tip-value[data-level="danger"] {
+  color: var(--v2-state-fg-danger, #e5484d);
+}
+
+.pu-tip-muted {
+  opacity: 0.7;
+}
+
+.pu-tip-footer {
+  padding-top: 4px;
+  border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+}
+
 .pu-loading {
   display: flex;
   justify-content: center;
