@@ -12,7 +12,7 @@ It shows limits only. Token counts aren't useful on a subscription, and OpenCode
 
 Each provider gets its own section, and each window gets a row with a bar, "N% used" and the reset time.
 
-A small ring also appears in each session's header, beside the title. It fills to the highest usage across all windows and turns amber at 80% and red at 95%. Hover it to see every provider's windows, percentages and reset times; click it to open the Settings page. You can turn it off under **Options → Show in session header**.
+A small ring appears in the session header when usage is available for the selected model. It follows the model picker and shows the highest usage among the provider's shared limits and any limits that apply to that model. It turns amber at 80% and red at 95%. Hover it to see a progress bar, percentage and reset time for each window. The limit driving the ring is marked **Shown in ring**. Click the ring to open the Settings page, or turn it off under **Options → Show in session header**.
 
 Usage is fetched when the page or an on-screen header ring first needs it, then again on the **Auto-refresh** interval while either is visible. Each window has one timer, shared by the page and the header ring. The interval is set under **Options** and defaults to every 5 minutes; you can also choose 1, 15, 30 or 60 minutes, or Off. The page footer and the hover card show when the numbers were last updated and the current interval, for example "Updated 14:43 · refreshes every 5 minutes". **Refresh** on the page fetches fresh numbers at any time.
 

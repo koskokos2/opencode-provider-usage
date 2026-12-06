@@ -90,36 +90,74 @@
 }
 
 .pu-tip {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 220px;
+  display: grid;
+  gap: 10px;
+  box-sizing: border-box;
+  width: min(280px, calc(100vw - 40px));
+  padding: 4px;
   text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+.pu-tip-heading {
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .pu-tip-provider {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: grid;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent);
 }
 
 .pu-tip-title {
+  font-size: 12px;
   font-weight: 600;
 }
 
 .pu-tip-row {
   display: grid;
-  grid-template-columns: 1fr auto;
-  column-gap: 12px;
+  gap: 5px;
+  padding: 6px 7px;
+  border-radius: 6px;
 }
 
-.pu-tip-row .pu-tip-muted {
-  grid-column: 1 / -1;
+.pu-tip-current {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+
+.pu-tip-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.pu-tip-row .pu-bar {
+  width: 100%;
+  height: 4px;
+  background: color-mix(in srgb, currentColor 18%, transparent);
+}
+
+.pu-tip-details,
+.pu-tip-footer {
   font-size: 11px;
 }
 
+.pu-tip-badge {
+  border-radius: 999px;
+  padding: 1px 5px;
+  background: color-mix(in srgb, currentColor 11%, transparent);
+}
+
 .pu-tip-value {
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .pu-tip-value[data-level="warning"] {
@@ -135,7 +173,9 @@
 }
 
 .pu-tip-footer {
-  padding-top: 4px;
+  display: grid;
+  gap: 3px;
+  padding-top: 7px;
   border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent);
 }
 

@@ -126,6 +126,8 @@ function codexRateLimits(signal: AbortSignal): Promise<Record<string, unknown>> 
 
 function codexWindows(snapshot: Record<string, unknown>, prefix?: string): UsageWindow[] {
   const id = str(snapshot.limitId) ?? "codex"
+  const modelID = str(snapshot.normalModelSlug)
+  const modelScope = modelID ? { match: "exact" as const, id: modelID } : prefix ? null : undefined
   const windows: UsageWindow[] = []
   for (const key of ["primary", "secondary"] as const) {
     const window = record(snapshot[key])
@@ -139,6 +141,7 @@ function codexWindows(snapshot: Record<string, unknown>, prefix?: string): Usage
       label: prefix ? `${label} (${prefix})` : label,
       usedPercent: clampPercent(used),
       resetsAt: resetAt === undefined ? undefined : new Date(resetAt * 1000).toISOString(),
+      ...(modelScope !== undefined && { modelScope }),
     })
   }
   return windows
@@ -209,8 +212,8 @@ function claudeKeychainCredential(signal: AbortSignal): Promise<Credential & { t
 const ANTHROPIC_WINDOWS = [
   ["five_hour", "Current session"],
   ["seven_day", "This week"],
-  ["seven_day_opus", "This week (Opus)"],
-  ["seven_day_sonnet", "This week (Sonnet)"],
+  ["seven_day_opus", "This week (Opus)", "opus"],
+  ["seven_day_sonnet", "This week (Sonnet)", "sonnet"],
 ] as const
 
 const anthropicFetch: Adapter["fetch"] = async (credential, signal) => {
@@ -229,7 +232,7 @@ const anthropicFetch: Adapter["fetch"] = async (credential, signal) => {
       ),
     ) ?? {}
   const windows: UsageWindow[] = []
-  for (const [key, label] of ANTHROPIC_WINDOWS) {
+  for (const [key, label, family] of ANTHROPIC_WINDOWS) {
     const window = record(body[key])
     const used = num(window?.utilization_precise) ?? num(window?.utilization)
     if (!window || used === undefined) continue
@@ -240,6 +243,7 @@ const anthropicFetch: Adapter["fetch"] = async (credential, signal) => {
       label,
       usedPercent: clampPercent(used),
       resetsAt: Number.isNaN(resetMs) ? undefined : new Date(resetMs).toISOString(),
+      ...(family && { modelScope: { match: "family", id: family } }),
     })
   }
   return { status: "ok", windows }

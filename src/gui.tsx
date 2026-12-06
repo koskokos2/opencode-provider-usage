@@ -1,5 +1,17 @@
-import { createEffect, createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js"
-import { Plugin, SettingsPage, Slot, Style } from "@opencode/plugin/gui"
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  Match,
+  onCleanup,
+  onMount,
+  Show,
+  Switch,
+  untrack,
+  type JSX,
+} from "solid-js"
+import { Plugin, SettingsPage, Slot, Style, type ComposerModel } from "@opencode/plugin/gui"
 import css from "./gui.css?inline"
 import { ProviderUsage, type ProviderResult, type UsageOutput, type UsageSettings, type UsageWindow } from "./rpc"
 
@@ -7,6 +19,14 @@ const WEEK_MS = 7 * 24 * 60 * 60 * 1000
 const TICK_MS = 15_000
 const INTERVALS = ["0", "1", "5", "15", "30", "60"] as const
 type Interval = (typeof INTERVALS)[number]
+
+function appliesToModel(window: UsageWindow, modelID: string): boolean {
+  const scope = window.modelScope
+  if (scope === undefined) return true
+  if (scope === null) return false
+  if (scope.match === "exact") return scope.id === modelID
+  return modelID.toLowerCase().split(/[-_.]/).includes(scope.id)
+}
 
 export default Plugin.define({
   i18n: {
@@ -18,6 +38,7 @@ export default Plugin.define({
       empty: "No connected providers report usage limits.",
       unavailable: "Unavailable",
       error: "Couldn't load",
+      requestFailed: "The Provider usage request failed.",
       resets: "Resets {{time}}",
       used: "{{percent}}% used",
       "updated.auto": "Updated {{time}} · refreshes every {{interval}}",
@@ -38,9 +59,11 @@ export default Plugin.define({
       "interval.30": "30 minutes",
       "interval.60": "hour",
       headerShow: "Show in session header",
-      "headerShow.description": "A small ring beside the session title shows the highest usage; hover it for details.",
-      "header.label": "Provider usage: {{percent}}% highest",
+      "headerShow.description":
+        "A small ring beside the session title shows the highest limit usage for the selected model.",
+      "header.label": "{{provider}}: {{limit}}, {{percent}}% used",
       "header.open": "Click to open Provider usage",
+      "header.currentLimit": "Shown in ring",
       noReset: "No reset time reported",
       noWindows: "No limits reported",
       keychain: "Read Claude Code's login from the Keychain",
@@ -57,6 +80,19 @@ export default Plugin.define({
     const [failed, setFailed] = createSignal<string>()
     let fetchedAt = 0
 
+    const errorMessage = (error: unknown) => {
+      if (
+        typeof error === "object" &&
+        error &&
+        "message" in error &&
+        typeof error.message === "string" &&
+        error.message
+      ) {
+        return error.message
+      }
+      return typeof error === "string" && error ? error : ctx.t("requestFailed")
+    }
+
     const load = async (force: boolean) => {
       if (loading()) return
       setLoading(true)
@@ -66,7 +102,7 @@ export default Plugin.define({
         setFailed(undefined)
         fetchedAt = Date.now()
       } catch (error) {
-        setFailed(error instanceof Error && error.message ? error.message : String(error))
+        setFailed(errorMessage(error))
       } finally {
         setLoading(false)
       }
@@ -85,7 +121,7 @@ export default Plugin.define({
       try {
         await ctx.client.rpc(ProviderUsage).configure(patch)
       } catch (error) {
-        setFailed(error instanceof Error && error.message ? error.message : String(error))
+        setFailed(errorMessage(error))
         return false
       }
       return true
@@ -148,8 +184,26 @@ export default Plugin.define({
         : ctx.t("updated.auto", { time, interval: ctx.t(`interval.${interval()}`) })
     }
 
+    function UsageBar(props: { window: UsageWindow }): JSX.Element {
+      return (
+        <div
+          class="pu-bar"
+          role="progressbar"
+          aria-label={props.window.label}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(props.window.usedPercent)}
+        >
+          <div
+            class="pu-fill"
+            data-level={level(props.window.usedPercent)}
+            style={{ width: `${props.window.usedPercent}%` }}
+          />
+        </div>
+      )
+    }
+
     function WindowRow(props: { window: UsageWindow }): JSX.Element {
-      const percent = () => Math.round(props.window.usedPercent)
       return (
         <ui.SettingsRow
           title={props.window.label}
@@ -158,21 +212,8 @@ export default Plugin.define({
           }
         >
           <div class="pu-usage">
-            <div
-              class="pu-bar"
-              role="progressbar"
-              aria-label={props.window.label}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={percent()}
-            >
-              <div
-                class="pu-fill"
-                data-level={level(props.window.usedPercent)}
-                style={{ width: `${props.window.usedPercent}%` }}
-              />
-            </div>
-            <span class="pu-percent">{ctx.t("used", { percent: percent() })}</span>
+            <UsageBar window={props.window} />
+            <span class="pu-percent">{ctx.t("used", { percent: Math.round(props.window.usedPercent) })}</span>
           </div>
         </ui.SettingsRow>
       )
@@ -295,9 +336,10 @@ export default Plugin.define({
 
     const RING = 2 * Math.PI * 6
 
-    function HeaderTooltip(): JSX.Element {
+    function HeaderTooltip(props: { ringWindow: UsageWindow }): JSX.Element {
       return (
         <div class="pu-tip">
+          <div class="pu-tip-heading">{ctx.t("title")}</div>
           <For each={providers()}>
             {(provider) => (
               <div class="pu-tip-provider">
@@ -314,14 +356,24 @@ export default Plugin.define({
                 >
                   <For each={provider.windows}>
                     {(window) => (
-                      <div class="pu-tip-row">
-                        <span>{window.label}</span>
-                        <span class="pu-tip-value" data-level={level(window.usedPercent)}>
-                          {Math.round(window.usedPercent)}%
-                        </span>
-                        <span class="pu-tip-muted">
-                          {window.resetsAt ? ctx.t("resets", { time: resetLabel(window.resetsAt) }) : ""}
-                        </span>
+                      <div class="pu-tip-row" classList={{ "pu-tip-current": window === props.ringWindow }}>
+                        <div class="pu-tip-line">
+                          <span>{window.label}</span>
+                          <span class="pu-tip-value" data-level={level(window.usedPercent)}>
+                            {ctx.t("used", { percent: Math.round(window.usedPercent) })}
+                          </span>
+                        </div>
+                        <UsageBar window={window} />
+                        <div class="pu-tip-line pu-tip-details">
+                          <span class="pu-tip-muted">
+                            {window.resetsAt
+                              ? ctx.t("resets", { time: resetLabel(window.resetsAt) })
+                              : ctx.t("noReset")}
+                          </span>
+                          <Show when={window === props.ringWindow}>
+                            <span class="pu-tip-badge">{ctx.t("header.currentLimit")}</span>
+                          </Show>
+                        </div>
                       </div>
                     )}
                   </For>
@@ -329,49 +381,64 @@ export default Plugin.define({
               </div>
             )}
           </For>
-          <div class="pu-tip-muted pu-tip-footer">{updatedText()}</div>
-          <div class="pu-tip-muted">{ctx.t("header.open")}</div>
+          <div class="pu-tip-footer">
+            <Show when={updatedText()}>{(text) => <span class="pu-tip-muted">{text()}</span>}</Show>
+            <span class="pu-tip-muted">{ctx.t("header.open")}</span>
+          </div>
         </div>
       )
     }
 
-    function HeaderIndicator(props: { active: boolean }): JSX.Element {
+    function HeaderIndicator(props: { active: boolean; model: ComposerModel | undefined }): JSX.Element {
       createEffect(() => {
         if (!props.active || !showHeader()) return
-        acquire()
+        untrack(acquire)
         onCleanup(release)
       })
 
-      const highest = () => {
-        const values = providers().flatMap((provider) =>
-          provider.status === "ok" ? provider.windows.map((window) => window.usedPercent) : [],
-        )
-        return values.length ? Math.max(...values) : undefined
-      }
+      const ring = createMemo(() => {
+        const model = props.model
+        if (!model) return
+        const provider = providers().find((item) => item.integrationID === model.providerID)
+        if (provider?.status !== "ok") return
+        let highest: UsageWindow | undefined
+        for (const window of provider.windows) {
+          if (appliesToModel(window, model.modelID) && (!highest || window.usedPercent > highest.usedPercent)) {
+            highest = window
+          }
+        }
+        if (highest) return { provider: provider.name, window: highest }
+      })
 
       return (
-        <Show when={showHeader() && highest() !== undefined}>
-          <ui.Tooltip value={<HeaderTooltip />} placement="bottom">
-            <button
-              type="button"
-              class="pu-indicator"
-              aria-label={ctx.t("header.label", { percent: Math.round(highest() ?? 0) })}
-              onClick={() => ctx.layout.settings("provider-usage")}
-            >
-              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-                <circle class="pu-ring-track" cx="8" cy="8" r="6" />
-                <circle
-                  class="pu-ring-fill"
-                  data-level={level(highest() ?? 0)}
-                  cx="8"
-                  cy="8"
-                  r="6"
-                  stroke-dasharray={`${(RING * (highest() ?? 0)) / 100} ${RING}`}
-                  transform="rotate(-90 8 8)"
-                />
-              </svg>
-            </button>
-          </ui.Tooltip>
+        <Show when={showHeader() && ring()}>
+          {(current) => (
+            <ui.Tooltip value={<HeaderTooltip ringWindow={current().window} />} placement="bottom">
+              <button
+                type="button"
+                class="pu-indicator"
+                aria-label={ctx.t("header.label", {
+                  provider: current().provider,
+                  limit: current().window.label,
+                  percent: Math.round(current().window.usedPercent),
+                })}
+                onClick={() => ctx.layout.settings("provider-usage")}
+              >
+                <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                  <circle class="pu-ring-track" cx="8" cy="8" r="6" />
+                  <circle
+                    class="pu-ring-fill"
+                    data-level={level(current().window.usedPercent)}
+                    cx="8"
+                    cy="8"
+                    r="6"
+                    stroke-dasharray={`${(RING * current().window.usedPercent) / 100} ${RING}`}
+                    transform="rotate(-90 8 8)"
+                  />
+                </svg>
+              </button>
+            </ui.Tooltip>
+          )}
         </Show>
       )
     }
@@ -379,7 +446,7 @@ export default Plugin.define({
     ctx.add(Slot, {
       at: "session.header",
       order: 10,
-      render: (input) => <HeaderIndicator active={input.active} />,
+      render: (input) => <HeaderIndicator active={input.active} model={input.screen.composer.model()} />,
     })
 
     ctx.add(SettingsPage, {

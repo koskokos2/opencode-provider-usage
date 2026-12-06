@@ -6,6 +6,8 @@ export type UsageWindow = {
   usedPercent: number
   /** ISO timestamp. */
   resetsAt?: string
+  /** Omitted for shared limits; null for a separate limit with no known model mapping. */
+  modelScope?: { match: "exact" | "family"; id: string } | null
 }
 
 export type ProviderResult = {
@@ -59,6 +61,20 @@ export const ProviderUsage = Rpc.define({
                       label: { type: "string" },
                       usedPercent: { type: "number" },
                       resetsAt: { type: "string" },
+                      modelScope: {
+                        anyOf: [
+                          {
+                            type: "object",
+                            properties: {
+                              match: { type: "string", enum: ["exact", "family"] },
+                              id: { type: "string" },
+                            },
+                            required: ["match", "id"],
+                            additionalProperties: false,
+                          },
+                          { type: "null" },
+                        ],
+                      },
                     },
                     required: ["id", "label", "usedPercent"],
                     additionalProperties: false,
