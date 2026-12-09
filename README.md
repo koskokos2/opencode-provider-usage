@@ -11,12 +11,14 @@ Open **Settings → Provider usage** for the full breakdown. The session header 
 With the [OpenCode V2 CLI](https://opencode.ai/docs/#cli), run:
 
 ```sh
-opencode plugin add github:koskokos2/opencode-provider-usage
+opencode plugin add github:koskokos2/opencode-provider-usage#main
 ```
 
 OpenCode installs the plugin from GitHub and adds it to your global config. The desktop bundle is included, so there's no build step. Open **Settings → Provider usage** in OpenCode Desktop.
 
 If you're switching from a local checkout, remove its path from `plugins` in `~/.config/opencode/opencode.json(c)` before running the command.
+
+Because the command follows `main`, OpenCode checks for a new version on startup and every 24 hours, then installs and reloads it. If an update fails to load, the previous version keeps running. Installed without `#main`? Then it stays on that version until you run `opencode plugin update`. To get automatic updates, run `opencode plugin remove github:koskokos2/opencode-provider-usage` and add it again with the command above.
 
 ## How it works
 
@@ -49,4 +51,4 @@ bun run typecheck
 bun run build
 ```
 
-Rebuild `dist/gui-experimental.cjs` after GUI changes.
+Rebuild `dist/gui-experimental.cjs` after GUI changes, and commit it.
